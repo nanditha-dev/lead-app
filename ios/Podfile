@@ -1,35 +1,60 @@
-# Resolve react_native_pods.rb with node to allow for hoisting
+source 'https://cdn.cocoapods.org/'
+
+platform :ios, '16.0'
+
 require Pod::Executable.execute_command('node', ['-p',
   'require.resolve(
     "react-native/scripts/react_native_pods.rb",
     {paths: [process.argv[1]]},
   )', __dir__]).strip
 
-platform :ios, min_ios_version_supported
 prepare_react_native_project!
 
-linkage = ENV['USE_FRAMEWORKS']
-if linkage != nil
-  Pod::UI.puts "Configuring Pod with #{linkage}ally linked Frameworks".green
-  use_frameworks! :linkage => linkage.to_sym
-end
+# 👇 Needed for RNPermissions Swift + ObjC
+use_frameworks! :linkage => :static
 
 target 'LeadApp' do
   config = use_native_modules!
 
   use_react_native!(
     :path => config[:reactNativePath],
-    # An absolute path to your application root.
+    :hermes_enabled => true,
+    :fabric_enabled => false, # disable new arch for now
     :app_path => "#{Pod::Config.instance.installation_root}/.."
   )
 
+  # Reanimated
+  pod 'RNReanimated', :path => '../node_modules/react-native-reanimated'
+
+  # Maps + Google SDK
+  pod 'react-native-maps', :path => '../node_modules/react-native-maps'
+  pod 'GoogleMaps'
+  pod 'Google-Maps-iOS-Utils'
+
+
+  # 🔑 React Native Permissions (handlers must be added explicitly)
+  permissions_path = '../node_modules/react-native-permissions/ios'
+
+  pod 'RNPermissions', :path => '../node_modules/react-native-permissions', :modular_headers => true
+  pod 'Permission-Camera', :path => "#{permissions_path}/Camera", :modular_headers => true
+  pod 'Permission-PhotoLibrary', :path => "#{permissions_path}/PhotoLibrary", :modular_headers => true
+
+  # Optional: Custom permission module
+  # pod 'PermissionsPro', :path => '../path-to-permissionspro', :modular_headers => true
+
   post_install do |installer|
-    # https://github.com/facebook/react-native/blob/main/packages/react-native/scripts/react_native_pods.rb#L197-L202
     react_native_post_install(
       installer,
       config[:reactNativePath],
-      :mac_catalyst_enabled => false,
-      # :ccache_enabled => true
+      :mac_catalyst_enabled => false
     )
+
+    # Fix Apple Silicon arch conflicts + non-modular includes
+    installer.pods_project.targets.each do |target|
+      target.build_configurations.each do |config|
+        config.build_settings['EXCLUDED_ARCHS[sdk=iphonesimulator*]'] = 'arm64'
+        config.build_settings['CLANG_ALLOW_NON_MODULAR_INCLUDES_IN_FRAMEWORK_MODULES'] = 'YES'
+      end
+    end
   end
 end
